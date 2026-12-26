@@ -25,7 +25,7 @@ The package has no runtime dependencies and is a single ESM module (`src/index.j
 
 - Add this repository as a dependency pinned to a tag or commit that contains the hardening you need, or copy `src/index.js` into your plugin. Keep the whole file together: the helpers live in the same module.
 - For a self-update fallback, vendor `src/index.js` into your own package so the fallback still ships it. Do not make it depend on a separate package that only a package manager can upgrade; a fallback update cannot install new dependency versions.
-- An npm release is not published yet. The `v0.3.0` release tarball predates the install-owner gate and this bridge-first recommendation; pin the commit you audited or wait for the next tagged release.
+- An npm release is not published yet. The `v0.4.0` release tarball contains the install-owner gate and this bridge-first recommendation; pin the tag or commit you audited.
 
 ## Choosing a path
 

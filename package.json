@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-update-kit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Update kit for DeepSeek Harness plugins: schedule DSH official updateBundle for host-managed installs, with a hardened self-updater fallback and install-owner guard for host-unmanaged installs.",
   "keywords": [
     "deepseek",
