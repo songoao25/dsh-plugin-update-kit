@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 import {
@@ -184,7 +184,7 @@ test('payload path policy allows plugin content but blocks install trees and sec
   for (const denied of ['node_modules/a/index.js', '.git/config', '.env', '.env.local', '.npmrc', 'pnpm-lock.yaml', 'package-lock.json', 'x/node_modules/y.js']) {
     assert.equal(isDefaultAllowedPayloadPath(denied), false, denied)
   }
-  assert.equal(resolveSafePath('/tmp/pkg', 'lib/index.js'), '/tmp/pkg/lib/index.js')
+  assert.equal(resolveSafePath('/tmp/pkg', 'lib/index.js'), resolve('/tmp/pkg', 'lib/index.js'))
   assert.equal(resolveSafePath('/tmp/pkg', '../escape'), null)
 })
 
