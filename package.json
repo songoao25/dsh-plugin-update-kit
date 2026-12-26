@@ -1,0 +1,43 @@
+{
+  "name": "dsh-plugin-update-kit",
+  "version": "0.1.0",
+  "description": "Update helpers for DeepSeek Harness plugins: use the host's native updater first, with a verified fallback for profile installs the host cannot manage.",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "plugin-update",
+    "self-update"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/songoao25/dsh-plugin-update-kit.git"
+  },
+  "homepage": "https://github.com/songoao25/dsh-plugin-update-kit",
+  "bugs": {
+    "url": "https://github.com/songoao25/dsh-plugin-update-kit/issues"
+  },
+  "author": "songoao25",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "test": "node --test test/updater.test.mjs",
+    "check": "node --check src/index.js"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
