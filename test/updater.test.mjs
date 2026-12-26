@@ -8,9 +8,9 @@ import { gzipSync } from 'node:zlib'
 
 import {
   DEFAULT_REGISTRY, UPDATE_ERROR_KINDS, applyPayload, autoUpdateThroughDshHost, classifyRestart, compareVersions,
-  createSelfUpdater, describeUpdateError, extractPackageFiles, installDshUpdate,
+  createSelfUpdater, describeInstallOwner, describeUpdateError, extractPackageFiles, installDshUpdate,
   isDefaultAllowedPayloadPath, isDshBundleManifest, isPrereleaseVersion, listDshVersions,
-  normalizePayloadPath, parseTar, parseVersion, resolveDshUpdateRoute, resolveSafePath,
+  normalizePayloadPath, parseTar, parseVersion, readDependencySpec, resolveDshUpdateRoute, resolveSafePath,
   selfUpdateDelayMs, selfUpdateIntervalMs, verifyPayload,
 } from '../src/index.js'
 
@@ -481,4 +481,269 @@ test('update source preference defaults to self and persists official across ins
     third.loadState()
     assert.equal(third.getState().updateSource, 'self')
   } finally { rmSync(base, { recursive: true, force: true }) }
+})
+
+// ---------- hardening: install ownership, locked recovery, merged state ----------
+
+function ownerFixture(spec) {
+  const fx = makeFixture()
+  if (spec !== undefined) {
+    writeFileSync(join(fx.base, 'package.json'), JSON.stringify({ name: 'profile', dependencies: { 'demo-plugin': spec } }))
+  }
+  return fx
+}
+
+test('install owner: pinned sources, exact versions and dist-tags belong to the package manager', () => {
+  for (const spec of ['git+https://github.com/songoao25/dsh-plugin-update-kit.git#abc123', 'github:songoao25/dsh-plugin-update-kit', 'github:songoao25/dsh-plugin-update-kit#main', 'link:../dsh-plugin-update-kit', 'file:../dsh-plugin-update-kit', 'npm:other@1.0.0', 'workspace:*', 'catalog:']) {
+    const fx = ownerFixture(spec)
+    try {
+      const owner = describeInstallOwner(fx.packageDir, 'demo-plugin')
+      assert.equal(owner.owner, 'package-manager', spec)
+      assert.equal(owner.reason, 'pinned-source', spec)
+      assert.equal(owner.selfUpdateAllowed, false, spec)
+      assert.equal(owner.spec, spec)
+    } finally { fx.cleanup() }
+  }
+  for (const spec of ['0.3.0', 'v0.3.0', '0.3.0-beta.1', '0.3.0+build.1', 'v0.3.0-rc.1+exp']) {
+    const fx = ownerFixture(spec)
+    try {
+      const owner = describeInstallOwner(fx.packageDir, 'demo-plugin')
+      assert.equal(owner.reason, 'pinned-version', spec)
+      assert.equal(owner.selfUpdateAllowed, false, spec)
+    } finally { fx.cleanup() }
+  }
+  for (const spec of ['beta', 'next', 'canary']) {
+    const fx = ownerFixture(spec)
+    try {
+      const owner = describeInstallOwner(fx.packageDir, 'demo-plugin')
+      assert.equal(owner.reason, 'pinned-tag', spec)
+      assert.equal(owner.selfUpdateAllowed, false, spec)
+    } finally { fx.cleanup() }
+  }
+})
+
+test('install owner: ranges, latest and unmanaged/unknown layouts stay self-updatable', () => {
+  for (const spec of ['^0.3.0', '~0.3.0', '>=0.2.0', '*', 'x', '0.3.x', '^0.2.0 || ^0.3.0', 'latest']) {
+    const fx = ownerFixture(spec)
+    try {
+      const owner = describeInstallOwner(fx.packageDir, 'demo-plugin')
+      assert.equal(owner.owner, 'self', spec)
+      assert.equal(owner.selfUpdateAllowed, true, spec)
+      assert.equal(owner.reason, null, spec)
+    } finally { fx.cleanup() }
+  }
+  const absent = ownerFixture(undefined)
+  try {
+    assert.equal(readDependencySpec(absent.packageDir, 'demo-plugin'), null)
+    const owner = describeInstallOwner(absent.packageDir, 'demo-plugin')
+    assert.equal(owner.owner, 'unknown')
+    assert.equal(owner.selfUpdateAllowed, true)
+    assert.equal(owner.reason, null)
+  } finally { absent.cleanup() }
+  const other = makeFixture()
+  try {
+    writeFileSync(join(other.base, 'package.json'), JSON.stringify({ name: 'profile', dependencies: { 'some-other-plugin': '1.0.0' } }))
+    assert.equal(describeInstallOwner(other.packageDir, 'demo-plugin').owner, 'unknown')
+    writeFileSync(join(other.base, 'package.json'), '{ not json')
+    const owner = describeInstallOwner(other.packageDir, 'demo-plugin')
+    assert.equal(owner.owner, 'unknown')
+    assert.equal(owner.selfUpdateAllowed, true)
+  } finally { other.cleanup() }
+})
+
+test('install owner: nested pnpm layout resolves the declaring profile manifest', () => {
+  const base = mkdtempSync(join(tmpdir(), 'dsh-kit-owner-pnpm-'))
+  try {
+    const packageDir = join(base, 'node_modules', '.pnpm', 'demo-plugin@1.0.0', 'node_modules', 'demo-plugin')
+    mkdirSync(packageDir, { recursive: true })
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: 'demo-plugin', version: '1.0.0' }))
+    writeFileSync(join(base, 'package.json'), JSON.stringify({ name: 'profile', dependencies: { 'demo-plugin': '1.0.0' } }))
+    const dep = readDependencySpec(packageDir, 'demo-plugin')
+    assert.equal(dep.spec, '1.0.0')
+    assert.equal(dep.manifest, join(base, 'package.json'))
+    const owner = describeInstallOwner(packageDir, 'demo-plugin')
+    assert.equal(owner.reason, 'pinned-version')
+    assert.equal(owner.selfUpdateAllowed, false)
+  } finally { rmSync(base, { recursive: true, force: true }) }
+})
+
+test('install owner gate: pinned github/link/exact/tag specs skip without tarball or writes (auto, manual, force)', async () => {
+  for (const spec of ['github:songoao25/dsh-plugin-update-kit#main', 'link:../dsh-plugin-update-kit', '1.0.0', 'beta']) {
+    const fx = ownerFixture(spec)
+    try {
+      const payload = makePayload('1.1.0')
+      const { updater, requests } = makeUpdater(fx, payload)
+      const auto = await updater.run()
+      assert.equal(auto.skipped, 'managed-by-package-manager', spec + ' auto')
+      assert.equal(auto.latest, '1.1.0')
+      assert.equal(auto.pendingVersion, null)
+      const manual = await updater.run({ manual: true })
+      assert.equal(manual.skipped, 'managed-by-package-manager', spec + ' manual')
+      const forced = await updater.run({ mode: 'install', manual: true, force: true })
+      assert.equal(forced.skipped, 'managed-by-package-manager', spec + ' force')
+      assert.equal(requests.length, 3, spec + ' should only query metadata')
+      assert.equal(requests.filter((url) => !url.endsWith('/latest')).length, 0, spec + ' must not fetch a tarball')
+      assert.equal(readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8'), '// old\n')
+      assert.equal(JSON.parse(readFileSync(join(fx.packageDir, 'package.json'), 'utf8')).version, '1.0.0')
+      assert.equal(existsSync(join(fx.dataDir, 'update-backup')), false)
+      assert.equal(updater.getState().pendingVersion, null)
+      const owner = updater.getState().installOwner
+      assert.equal(owner.owner, 'package-manager')
+      assert.equal(owner.selfUpdateAllowed, false)
+      const log = readFileSync(join(fx.dataDir, 'update-log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      assert.equal(log.length, 3)
+      assert.ok(log.every((entry) => entry.event === 'skipped' && entry.reason === 'managed-by-package-manager'))
+    } finally { fx.cleanup() }
+  }
+})
+
+test('install owner gate: check mode still reports newer versions for pinned installs', async () => {
+  const fx = ownerFixture('github:songoao25/dsh-plugin-update-kit#main')
+  try {
+    const payload = makePayload('1.1.0')
+    const { updater, requests } = makeUpdater(fx, payload)
+    const checked = await updater.run({ mode: 'check', manual: true })
+    assert.equal(checked.checkedOnly, true)
+    assert.equal(checked.latest, '1.1.0')
+    assert.equal(checked.skipped, undefined)
+    assert.equal(requests.length, 1)
+    assert.equal(updater.getState().diskVersion, '1.0.0')
+    assert.equal(updater.getState().lastCheckAt, 1760000000000)
+  } finally { fx.cleanup() }
+})
+
+test('install owner gate: range and latest specs still install normally', async () => {
+  for (const spec of ['^1.0.0', 'latest']) {
+    const fx = ownerFixture(spec)
+    try {
+      const payload = makePayload('1.1.0')
+      const { updater, requests } = makeUpdater(fx, payload)
+      const result = await updater.run()
+      assert.notEqual(result.skipped, 'managed-by-package-manager', spec)
+      assert.equal(result.pendingVersion, '1.1.0', spec)
+      assert.equal(requests.length, 2, spec)
+      assert.equal(JSON.parse(readFileSync(join(fx.packageDir, 'package.json'), 'utf8')).version, '1.1.0', spec)
+      const owner = updater.getState().installOwner
+      assert.equal(owner.owner, 'self', spec)
+      assert.equal(owner.selfUpdateAllowed, true, spec)
+    } finally { fx.cleanup() }
+  }
+})
+
+test('install owner gate: explicit installOwner override is the escape hatch', async () => {
+  const fx = ownerFixture('github:songoao25/dsh-plugin-update-kit#main')
+  try {
+    const payload = makePayload('1.1.0')
+    const { updater, requests } = makeUpdater(fx, payload, {
+      updater: { installOwner: { owner: 'self', selfUpdateAllowed: true, reason: 'forced', spec: 'github:override' } },
+    })
+    const result = await updater.run()
+    assert.notEqual(result.skipped, 'managed-by-package-manager')
+    assert.equal(result.pendingVersion, '1.1.0')
+    assert.equal(requests.length, 2)
+    assert.equal(updater.getState().installOwner.reason, 'forced')
+    assert.equal(updater.getState().installOwner.selfUpdateAllowed, true)
+  } finally { fx.cleanup() }
+})
+
+test('loadState: a live update.lock defers crash recovery; deleting the lock lets it recover', () => {
+  const fx = makeFixture()
+  try {
+    const oldManifest = readFileSync(join(fx.packageDir, 'package.json'))
+    const oldIndex = readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8')
+    const backupDir = join(fx.dataDir, 'update-backup', '1.1.0')
+    mkdirSync(join(backupDir, 'lib'), { recursive: true })
+    writeFileSync(join(backupDir, 'package.json'), oldManifest)
+    writeFileSync(join(backupDir, 'lib', 'index.js'), oldIndex)
+    writeFileSync(join(fx.dataDir, 'update-journal.json'), JSON.stringify({ version: '1.1.0', backupDir, files: ['package.json', 'lib/index.js'] }))
+    writeFileSync(join(fx.packageDir, 'package.json'), JSON.stringify({ name: 'demo-plugin', version: '1.1.0' }))
+    writeFileSync(join(fx.packageDir, 'lib', 'index.js'), '// half written')
+    writeFileSync(join(fx.packageDir, 'lib', 'brand-new.js'), '// orphan')
+    const lockFile = join(fx.dataDir, 'update.lock')
+    writeFileSync(lockFile, JSON.stringify({ pid: process.pid, token: 'live-holder', at: Date.now() }))
+    const { updater } = makeUpdater(fx, makePayload('1.1.0'))
+    updater.loadState()
+    // Live lock: another updater is mid-apply. Do not touch files, backup or journal.
+    assert.equal(JSON.parse(readFileSync(join(fx.packageDir, 'package.json'), 'utf8')).version, '1.1.0')
+    assert.equal(readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8'), '// half written')
+    assert.equal(existsSync(join(fx.packageDir, 'lib', 'brand-new.js')), true)
+    assert.equal(existsSync(backupDir), true)
+    assert.equal(existsSync(join(fx.dataDir, 'update-journal.json')), true)
+    assert.equal(JSON.parse(readFileSync(lockFile, 'utf8')).token, 'live-holder')
+    const logFile = join(fx.dataDir, 'update-log.jsonl')
+    assert.equal(existsSync(logFile), false)
+    // Lock gone: the next load recovers the interrupted apply and leaves no lock behind.
+    rmSync(lockFile)
+    updater.loadState()
+    assert.equal(JSON.parse(readFileSync(join(fx.packageDir, 'package.json'), 'utf8')).version, '1.0.0')
+    assert.equal(readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8'), oldIndex)
+    assert.equal(existsSync(join(fx.packageDir, 'lib', 'brand-new.js')), false)
+    assert.equal(existsSync(backupDir), false)
+    assert.equal(existsSync(join(fx.dataDir, 'update-journal.json')), false)
+    assert.equal(existsSync(lockFile), false)
+    assert.equal(JSON.parse(readFileSync(logFile, 'utf8').trim().split('\n').at(-1)).event, 'recovered')
+  } finally { fx.cleanup() }
+})
+
+test('loadState: a stale lock left by a dead process is reclaimed and recovery proceeds', () => {
+  const fx = makeFixture()
+  try {
+    const oldIndex = readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8')
+    const backupDir = join(fx.dataDir, 'update-backup', '1.1.0')
+    mkdirSync(join(backupDir, 'lib'), { recursive: true })
+    writeFileSync(join(backupDir, 'package.json'), readFileSync(join(fx.packageDir, 'package.json')))
+    writeFileSync(join(backupDir, 'lib', 'index.js'), oldIndex)
+    writeFileSync(join(fx.dataDir, 'update-journal.json'), JSON.stringify({ version: '1.1.0', backupDir, files: ['package.json', 'lib/index.js'] }))
+    writeFileSync(join(fx.packageDir, 'package.json'), JSON.stringify({ name: 'demo-plugin', version: '1.1.0' }))
+    writeFileSync(join(fx.packageDir, 'lib', 'index.js'), '// half written')
+    const lockFile = join(fx.dataDir, 'update.lock')
+    writeFileSync(lockFile, JSON.stringify({ pid: 2147483647, token: 'dead-holder', at: Date.now() }))
+    const { updater } = makeUpdater(fx, makePayload('1.1.0'))
+    updater.loadState()
+    assert.equal(readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8'), oldIndex)
+    assert.equal(existsSync(backupDir), false)
+    assert.equal(existsSync(join(fx.dataDir, 'update-journal.json')), false)
+    assert.equal(existsSync(lockFile), false)
+  } finally { fx.cleanup() }
+})
+
+test('state merge: updateSource and autoUpdate changed by different instances are both preserved', () => {
+  const fx = makeFixture()
+  try {
+    const payload = makePayload('1.1.0')
+    const a = makeUpdater(fx, payload).updater
+    const b = makeUpdater(fx, payload).updater
+    const c = makeUpdater(fx, payload).updater
+    a.loadState()
+    b.loadState()
+    a.setUpdateSource('official')
+    b.setAutoUpdate(false)
+    const disk = JSON.parse(readFileSync(join(fx.dataDir, 'update-state.json'), 'utf8'))
+    assert.equal(disk.updateSource, 'official')
+    assert.equal(disk.autoUpdate, false)
+    c.loadState()
+    assert.equal(c.getState().updateSource, 'official')
+    assert.equal(c.getState().autoUpdate, false)
+  } finally { fx.cleanup() }
+})
+
+test('state merge: a failed check from a stale instance preserves a newer updateSource', async () => {
+  const fx = makeFixture()
+  try {
+    const payload = makePayload('1.1.0')
+    const a = makeUpdater(fx, payload).updater
+    const b = makeUpdater(fx, payload, { onFetch: async (url) => { if (url.endsWith('/latest')) throw new Error('network down') } }).updater
+    a.loadState()
+    b.loadState()
+    a.setUpdateSource('official')
+    const state = await b.run()
+    assert.equal(state.latest, null)
+    const disk = JSON.parse(readFileSync(join(fx.dataDir, 'update-state.json'), 'utf8'))
+    assert.equal(disk.updateSource, 'official')
+    assert.equal(disk.lastCheckAt, 1760000000000)
+    const c = makeUpdater(fx, payload).updater
+    c.loadState()
+    assert.equal(c.getState().updateSource, 'official')
+    assert.equal(c.getState().lastCheckAt, 1760000000000)
+  } finally { fx.cleanup() }
 })
