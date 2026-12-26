@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 import {
-  DEFAULT_REGISTRY, UPDATE_ERROR_KINDS, applyPayload, classifyRestart, compareVersions,
+  DEFAULT_REGISTRY, UPDATE_ERROR_KINDS, applyPayload, autoUpdateThroughDshHost, classifyRestart, compareVersions,
   createSelfUpdater, describeUpdateError, extractPackageFiles, installDshUpdate,
   isDefaultAllowedPayloadPath, isDshBundleManifest, isPrereleaseVersion, listDshVersions,
   normalizePayloadPath, parseTar, parseVersion, resolveDshUpdateRoute, resolveSafePath,
@@ -427,4 +427,36 @@ test('DSH native install maps success, cancellation and failures', async () => {
   assert.equal((await installDshUpdate(cancelCtx, 'demo', '1.1.0')).ok, false)
   assert.equal((await installDshUpdate({}, 'demo', '1.1.0')).ok, false)
   assert.equal((await installDshUpdate(ctx, 'demo', 'latest')).ok, false)
+})
+
+test('DSH host auto cycle installs through updateBundle only when asked', async () => {
+  const calls = []
+  const rows = [{ version: '1.2.0', bundle: true, prerelease: false }]
+  const manager = {
+    listBundles: async () => [{ name: 'demo', update: 'registry', installed: true, version: '1.1.0', source: 'demo@1.1.0' }],
+    listVersions: async () => ({ status: 'listed', installed: '1.1.0', registry: 'https://registry.npmjs.org', versions: rows, attempts: [], omitted: 0 }),
+    updateBundle: async (name, version, options) => { calls.push([name, version, options]); return { from: '1.1.0', to: version, step: 'install', result: { changed: true, application: 'applied', stage: 'install', target: name } } },
+  }
+  const ctx = { get: () => manager }
+  const checkOnly = await autoUpdateThroughDshHost(ctx, 'demo', { autoInstall: false, runningVersion: '1.1.0' })
+  assert.equal(checkOnly.handled, true)
+  assert.equal(checkOnly.available, true)
+  assert.equal(checkOnly.installed, false)
+  assert.equal(calls.length, 0)
+
+  const updated = await autoUpdateThroughDshHost(ctx, 'demo', { runningVersion: '1.1.0', requestId: 'host-auto-1' })
+  assert.equal(updated.handled, true)
+  assert.equal(updated.installed, true)
+  assert.equal(updated.latest, '1.2.0')
+  assert.deepEqual(calls[0], ['demo', '1.2.0', { requestId: 'host-auto-1', registry: 'https://registry.npmjs.org' }])
+
+  const onDiskWaiting = await autoUpdateThroughDshHost(ctx, 'demo', { runningVersion: '1.2.0' })
+  assert.equal(onDiskWaiting.installed, false)
+  assert.equal(onDiskWaiting.available, false)
+  assert.equal(calls.length, 1)
+
+  const localCtx = { get: () => ({ listBundles: async () => [{ name: 'demo', source: 'link:/tmp/demo', installed: true, version: '1.1.0' }] }) }
+  const local = await autoUpdateThroughDshHost(localCtx, 'demo')
+  assert.equal(local.handled, false)
+  assert.equal(local.route.backend, 'none')
 })

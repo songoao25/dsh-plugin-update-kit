@@ -7,22 +7,22 @@
 
 它**不是**能适配所有插件布局的万能更新器。接入前先看下面的支持矩阵。如果 DSH 插件页本身已经能更新你的插件，直接用宿主能力，不需要写更新代码。
 
-参考接入：[dsh-bottom-info-bar](https://github.com/songoao25/dsh-bottom-info-bar) 把 `src/index.js` 放进自己的源码树，并用路由判定在宿主接管更新时隐藏自己的兜底界面。
+参考接入：[dsh-bottom-info-bar](https://github.com/songoao25/dsh-bottom-info-bar) 把 `src/index.js` 放进自己的源码树，在宿主接管更新时隐藏自己的兜底界面，并用定时器调用 `autoUpdateThroughDshHost`，让 registry 安装通过宿主自己的引擎自动更新。
 
 ## 安装
 
 没有运行时依赖，主体就是单个 ESM 文件 `src/index.js`。
 
-- **走宿主更新：** 把仓库作为依赖（可用 `github:songoao25/dsh-plugin-update-kit#v0.1.1`），或者复制 `src/index.js` 到插件里。
+- **走宿主更新：** 把仓库作为依赖（可用 `github:songoao25/dsh-plugin-update-kit#v0.2.0`），或者复制 `src/index.js` 到插件里。
 - **走兜底更新：** 必须把 `src/index.js` 放进自己的仓库/分发内容里。不要让兜底自更新依赖一个只能由包管理器升级的独立 npm 包：兜底更新不会安装新的依赖版本。
 
-目前还没有发布到 npm。可以先用上面的 GitHub 依赖，或 GitHub Release 里的 tarball（`https://github.com/songoao25/dsh-plugin-update-kit/releases/download/v0.1.1/dsh-plugin-update-kit-0.1.1.tgz`）。
+目前还没有发布到 npm。可以先用上面的 GitHub 依赖，或 GitHub Release 里的 tarball（`https://github.com/songoao25/dsh-plugin-update-kit/releases/download/v0.2.0/dsh-plugin-update-kit-0.2.0.tgz`）。
 
 ## 支持矩阵
 
 | 安装形态 / 宿主情况 | 该怎么做 | 工具包的行为 |
 | --- | --- | --- |
-| 宿主有 `ctx.get('pluginManager')`，包是 registry 依赖或固定到完整 commit 的 Git 依赖 | 先问 `resolveDshUpdateRoute`，走宿主 | `backend: 'host'`；用 `listVersions` 列表、`updateBundle` 安装，本工具不写包文件 |
+| 宿主有 `ctx.get('pluginManager')`，包是 registry 依赖或固定到完整 commit 的 Git 依赖 | 先问 `resolveDshUpdateRoute`，走宿主 | `backend: 'host'`；用 `listVersions` 列表、`updateBundle` 安装。registry 安装可由 `autoUpdateThroughDshHost` 在你自己的定时器里完成一轮检查/安装；本工具不写包文件 |
 | 同一宿主，但装的是 GitHub 分支（`github:owner/repo`） | 宿主说不可更新，允许兜底 | `backend: 'self'`；如果包也发在 npm，兜底可以从 npm 更新 |
 | `link:` / `file:` 本地安装 | 不要自更新 | 新宿主返回 `backend: 'none'`、`reason: 'local-install'`；旧宿主需调用方自己挡，兜底在写入时会拒绝软链包根 |
 | 官方自带 bundle | 交给 DSH 自己升级 | `backend: 'none'`、`reason: 'official-bundle'` |
@@ -47,9 +47,32 @@ if (route.backend === 'host' && route.strategy === 'registry') {
 }
 ```
 
+### 定时自动更新一轮（registry 安装）
+
+DSH 原生更新页和 `listVersions` / `updateBundle` 都是**被用户或代码触发的**，它们不会在后台自己轮询。如果你的插件本来就有可开关的自动更新定时器，每次触发时调用 `autoUpdateThroughDshHost`，仍然由宿主检查兼容性、卸载重装和失败恢复：
+
+```js
+import { randomUUID } from 'node:crypto'
+import { autoUpdateThroughDshHost } from './update-kit.js'
+
+// 放在你自己的周期任务里；只在「自动更新」开着且本次启动后用户没进过更新页时运行
+const cycle = await autoUpdateThroughDshHost(ctx, 'my-plugin', {
+  runningVersion,          // 当前内存里的版本；磁盘已是新版本等待重启时跳过
+  autoInstall: true,       // false = 只检查，不调用 updateBundle
+  requestId: randomUUID(),
+})
+if (cycle.handled && cycle.installed) {
+  // 宿主结果：cycle.result.application 为 applied 或 restart-required，写入日志
+} else if (!cycle.handled) {
+  // 不是宿主托管的 registry 包：只有符合你自己的规则时才走兜底
+}
+```
+
+它会向宿主询问更新且兼容的版本，只有 `autoInstall` 不为 false 时才调用 `updateBundle`，并原样返回宿主结果。宿主开启 HMR 时可能立即应用并重载插件；未开启时返回 `restartRequired`，新版本在下次重启后生效。Git 副本返回 `handled: true, available: false, reason: 'git-version-listing-unsupported'`：DSH 的 Git 更新需要插件索引固定到某个 commit 的 spec，没法这样列版本。自动安装是产品选择：只有用户明确选择自动更新时才传 `autoInstall: true`，并保留手动入口（DSH 插件页或你自己的按钮）。
+
 `listDshVersions` 向宿主查比已装版本更新的版本，默认过滤预发布、deprecated、不兼容、不声明 bundle 的版本和非法 semver；可以用 `allowPrerelease`、`allowDeprecated`、`allowIncompatible` 放开。
 
-`installDshUpdate` 只是 `pluginManager.updateBundle(name, version, options)` 的薄封装，把 `application`、`restartRequired`、`restore`、错误映射出来。它不绕过用户确认。只有宿主报告 `applied`、`restart-required` 或 `overridden` 才返回 `ok: true`；`cancelled`、`failed` 都是 `ok: false`。
+`installDshUpdate` 只是 `pluginManager.updateBundle(name, version, options)` 的薄封装，把 `application`、`restartRequired`、`restore`、错误映射出来。它不绕过用户确认。只有宿主报告 `applied`、`restart-required` 或 `overridden` 才返回 `ok: true`；`cancelled`、`failed` 都是 `ok: false`。参考接入已实测：registry 安装的一条 1.45.0 自动更新到 1.45.1，DSH 报告 `application: 'applied'`。
 
 宿主辅助函数先读 `ctx.get('pluginManager')`，不会触发 Cordis 的未声明属性读取错误。
 

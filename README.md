@@ -7,22 +7,22 @@ Update helpers for DeepSeek Harness (DSH) plugins. It does two things:
 
 This is **not** a universal updater for every plugin layout. Read [Support matrix](#support-matrix) before integrating it. When DSH's own plugin page can already update your plugin, prefer that path and write no update code.
 
-Reference integration: [dsh-bottom-info-bar](https://github.com/songoao25/dsh-bottom-info-bar) vendors `src/index.js` and uses the route helper to hide its fallback UI whenever the host manages updates.
+Reference integration: [dsh-bottom-info-bar](https://github.com/songoao25/dsh-bottom-info-bar) vendors `src/index.js`, hides its own update UI when the host manages updates, and schedules `autoUpdateThroughDshHost` so registry installs update automatically through the host's own engine.
 
 ## Install
 
 The package has no runtime dependencies and is a single ESM module (`src/index.js`).
 
-- **Host-native path:** add this repository as a dependency (for example `github:songoao25/dsh-plugin-update-kit#v0.1.1`), or copy `src/index.js` into your plugin as an external module.
+- **Host-native path:** add this repository as a dependency (for example `github:songoao25/dsh-plugin-update-kit#v0.2.0`), or copy `src/index.js` into your plugin as an external module.
 - **Fallback path:** vendor `src/index.js` into your plugin so your own self-update still ships it and you keep zero runtime dependencies. Do not make the fallback depend on a separate package that only a package manager can upgrade; a fallback update cannot install new dependency versions.
 
-An npm release is not published yet. Use the GitHub dependency above or the release tarball (`https://github.com/songoao25/dsh-plugin-update-kit/releases/download/v0.1.1/dsh-plugin-update-kit-0.1.1.tgz`).
+An npm release is not published yet. Use the GitHub dependency above or the release tarball (`https://github.com/songoao25/dsh-plugin-update-kit/releases/download/v0.2.0/dsh-plugin-update-kit-0.2.0.tgz`).
 
 ## Support matrix
 
 | Install / host situation | What to do | What this kit does |
 | --- | --- | --- |
-| DSH has `ctx.get('pluginManager')`; bundle is a registry dependency or a Git spec pinned to a full commit | Ask `resolveDshUpdateRoute`; use the host | `backend: 'host'`; list versions through `listVersions`, install through `updateBundle`. No files are written by this kit. |
+| DSH has `ctx.get('pluginManager')`; bundle is a registry dependency or a Git spec pinned to a full commit | Ask `resolveDshUpdateRoute`; use the host | `backend: 'host'`; list versions through `listVersions`, install through `updateBundle`. For registry installs, `autoUpdateThroughDshHost` runs one check/install cycle when your timer calls it. No files are written by this kit. |
 | Same host, bundle installed from a GitHub branch (`github:owner/repo`) | Host reports `update` absent; fallback allowed | `backend: 'self'`; fallback can update from the npm registry if the package is published there. |
 | Install is `link:` or `file:` (local checkout / workspace) | Do not self-update | `backend: 'none'`, `reason: 'local-install'` on a current host. On old hosts, gate it yourself; the fallback rejects a symlinked package root during apply. |
 | Official DSH bundle | Let DSH update itself | `backend: 'none'`, `reason: 'official-bundle'` |
@@ -47,9 +47,33 @@ if (route.backend === 'host' && route.strategy === 'registry') {
 }
 ```
 
+### Scheduled automatic cycle (registry installs)
+
+DSH's native update page and its `listVersions` / `updateBundle` API are **triggered by a person or code**; they do not poll in the background. If your plugin already has an opt-in automatic update timer, call `autoUpdateThroughDshHost` on each tick instead of replacing package files yourself:
+
+```js
+import { randomUUID } from 'node:crypto'
+import { autoUpdateThroughDshHost } from './update-kit.js'
+
+// On your own interval, and only while your automatic-update setting is on /
+// the user has not opened the update page during this run:
+const cycle = await autoUpdateThroughDshHost(ctx, 'my-plugin', {
+  runningVersion,          // in-memory version; skip while a new disk version awaits restart
+  autoInstall: true,       // false = check only (do not call updateBundle)
+  requestId: randomUUID(),
+})
+if (cycle.handled && cycle.installed) {
+  // Host result: cycle.result.application is 'applied' or 'restart-required'; log it.
+} else if (!cycle.handled) {
+  // Not a host-managed registry bundle: fall back only if your rules allow it.
+}
+```
+
+The helper asks the host which versions are newer and compatible, calls `updateBundle` only when `autoInstall` is not false, and returns the host result. With HMR the update may apply and reload immediately; without HMR it reports `restartRequired` and the new version takes effect on the next restart. A Git copy returns `handled: true, available: false, reason: 'git-version-listing-unsupported'` because DSH Git updates need a plugin-index-pinned commit spec and cannot be listed this way. Automatic installation is a product decision: only set `autoInstall: true` when the user opted in, and keep a manual path (the DSH plugin page or your own button) available.
+
 `listDshVersions` asks the host for versions newer than the installed one and filters out prereleases, deprecated releases, incompatible versions, non-bundle releases and invalid semver by default. Pass `allowPrerelease`, `allowDeprecated` or `allowIncompatible` to opt in.
 
-`installDshUpdate` wraps `pluginManager.updateBundle(name, version, options)` and maps `application`, `restartRequired`, `restore` and errors. It does not bypass confirmation. A result is `ok` only when the host reports `applied`, `restart-required` or `overridden`; `cancelled` and `failed` are returned as `ok: false`.
+`installDshUpdate` wraps `pluginManager.updateBundle(name, version, options)` and maps `application`, `restartRequired`, `restore` and errors. It does not bypass confirmation. A result is `ok` only when the host reports `applied`, `restart-required` or `overridden`; `cancelled` and `failed` are returned as `ok: false`. The reference integration tests this live: a registry-installed bundle updated automatically from 1.45.0 to 1.45.1 and DSH reported `application: 'applied'`.
 
 The host helper assumes the host has the `ctx.get('pluginManager')` service. `resolveDshUpdateRoute` uses `ctx.get` first, so it does not trigger Cordis' undeclared-property error.
 
