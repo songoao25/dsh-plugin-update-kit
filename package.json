@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-update-kit",
-  "version": "0.2.0",
-  "description": "Update helpers for DeepSeek Harness plugins: use the host's native updater first, with a verified fallback for profile installs the host cannot manage.",
+  "version": "0.3.0",
+  "description": "Update kit for DeepSeek Harness plugins: a hardened full-auto self-updater by default, with an optional DSH official update bridge.",
   "keywords": [
     "deepseek",
     "deepseek-harness",

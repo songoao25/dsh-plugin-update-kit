@@ -460,3 +460,25 @@ test('DSH host auto cycle installs through updateBundle only when asked', async 
   assert.equal(local.handled, false)
   assert.equal(local.route.backend, 'none')
 })
+
+test('update source preference defaults to self and persists official across instances', () => {
+  const base = mkdtempSync(join(tmpdir(), 'dsh-update-source-'))
+  try {
+    const packageDir = join(base, 'node_modules', 'demo')
+    const dataDir = join(base, 'data')
+    mkdirSync(packageDir, { recursive: true })
+    writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0' }))
+    const make = () => createSelfUpdater({ packageDir, dataDir, fetch: async () => { throw new Error('preference test must not fetch') } })
+    const first = make()
+    first.loadState()
+    assert.equal(first.getState().updateSource, 'self')
+    assert.equal(first.setUpdateSource('official').updateSource, 'official')
+    const second = make()
+    second.loadState()
+    assert.equal(second.getState().updateSource, 'official')
+    assert.equal(second.setUpdateSource('unexpected').updateSource, 'self')
+    const third = make()
+    third.loadState()
+    assert.equal(third.getState().updateSource, 'self')
+  } finally { rmSync(base, { recursive: true, force: true }) }
+})
