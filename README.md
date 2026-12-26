@@ -13,10 +13,10 @@ Reference integration: [dsh-bottom-info-bar](https://github.com/songoao25/dsh-bo
 
 The package has no runtime dependencies and is a single ESM module (`src/index.js`).
 
-- **Host-native path:** add this repository as a dependency (for example `github:songoao25/dsh-plugin-update-kit#v0.1.0` once tagged), or copy `src/index.js` into your plugin as an external module.
+- **Host-native path:** add this repository as a dependency (for example `github:songoao25/dsh-plugin-update-kit#v0.1.1`), or copy `src/index.js` into your plugin as an external module.
 - **Fallback path:** vendor `src/index.js` into your plugin so your own self-update still ships it and you keep zero runtime dependencies. Do not make the fallback depend on a separate package that only a package manager can upgrade; a fallback update cannot install new dependency versions.
 
-An npm release is not published yet.
+An npm release is not published yet. Use the GitHub dependency above or the release tarball (`https://github.com/songoao25/dsh-plugin-update-kit/releases/download/v0.1.1/dsh-plugin-update-kit-0.1.1.tgz`).
 
 ## Support matrix
 

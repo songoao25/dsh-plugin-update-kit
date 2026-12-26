@@ -13,10 +13,10 @@
 
 没有运行时依赖，主体就是单个 ESM 文件 `src/index.js`。
 
-- **走宿主更新：** 把仓库作为依赖（打 tag 后可用 `github:songoao25/dsh-plugin-update-kit#v0.1.0`），或者复制 `src/index.js` 到插件里。
+- **走宿主更新：** 把仓库作为依赖（可用 `github:songoao25/dsh-plugin-update-kit#v0.1.1`），或者复制 `src/index.js` 到插件里。
 - **走兜底更新：** 必须把 `src/index.js` 放进自己的仓库/分发内容里。不要让兜底自更新依赖一个只能由包管理器升级的独立 npm 包：兜底更新不会安装新的依赖版本。
 
-目前还没有发布到 npm。
+目前还没有发布到 npm。可以先用上面的 GitHub 依赖，或 GitHub Release 里的 tarball（`https://github.com/songoao25/dsh-plugin-update-kit/releases/download/v0.1.1/dsh-plugin-update-kit-0.1.1.tgz`）。
 
 ## 支持矩阵
 
