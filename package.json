@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-update-kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Update helpers for DeepSeek Harness plugins: use the host's native updater first, with a verified fallback for profile installs the host cannot manage.",
   "keywords": [
     "deepseek",
