@@ -217,6 +217,18 @@ npm run check
 
 测试只用 Node 内置模块和临时目录，覆盖 SemVer 优先级、tar 安全与限制、载荷校验、依赖变更拒绝、完整安装/回滚、中断恢复、文件锁、scope 包 URL、DSH 路由/版本/安装适配、可选官方定时循环、`updateSource` 偏好持久化、install-owner 分类与安装闸门（钉死的 source/exact/tag 不下载 tarball 不写盘、range/latest 与 unmanaged 不受影响）、活锁下的恢复跳过，以及状态合并写入。
 
+## 社区贡献与致谢
+
+<!-- COMMUNITY-CREDITS:START -->
+
+感谢每一位通过代码、报告、测试、建议和有价值的问题帮助项目的人。未直接合并的 PR 也可以获得如实致谢；这不是 Git 提交作者统计。
+
+目前尚无核实的外部贡献记录。欢迎通过 Issue 或 PR 分享你的发现。
+
+[贡献依据与记录](CONTRIBUTORS.md) · [贡献指南](CONTRIBUTING.md)
+
+<!-- COMMUNITY-CREDITS:END -->
+
 ## 许可证
 
 MITNC-1.0（MIT 条款 + 禁止 Claude 相关方使用），沿用 dsh-bottom-info-bar 的许可证。见 [LICENSE](LICENSE)。这是源码公开，不是 OSI 认可的开源许可证。

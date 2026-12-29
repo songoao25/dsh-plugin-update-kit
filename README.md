@@ -217,6 +217,18 @@ npm run check
 
 The suite uses only Node built-ins and temporary directories. It covers SemVer precedence, tar safety and limits, payload verification, dependency-change refusal, full install/rollback, interrupted-apply recovery, locks, scoped package URLs, the DSH route/version/install adapters, the optional official auto cycle, `updateSource` persistence, install-owner classification and the install gate (pinned source/exact/tag skipped without tarball or writes, range/latest unchanged, unmanaged unchanged), recovery under a live lock, and merged state writes.
 
+## Community contributions
+
+<!-- COMMUNITY-CREDITS:START -->
+
+Thank you to everyone who has helped through code, reports, testing, ideas and thoughtful questions. Useful work can be recognized even when the original PR was not merged; these are not Git commit-author statistics.
+
+No external contribution credits have been verified for this record yet. Useful issues and pull requests are welcome.
+
+[Contribution records & evidence](CONTRIBUTORS.md) · [Contributing guide](CONTRIBUTING.md)
+
+<!-- COMMUNITY-CREDITS:END -->
+
 ## License
 
 MITNC-1.0 (MIT terms with a no-Claude exclusion), copied from dsh-bottom-info-bar. See [LICENSE](LICENSE). This is source-available, not OSI-approved open source.
